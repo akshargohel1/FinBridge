@@ -7,8 +7,11 @@ using Npgsql;
 
 namespace FinBridge.Outbox;
 
+// Background relay that publishes committed outbox rows and retries transient Kafka failures.
 public sealed class KafkaOutboxPublisher : BackgroundService
 {
+    // Claim rows with a lease so concurrent relay instances do not work the same batch.
+    // Expired leases make rows available again if a relay stops before finishing.
     private const string ClaimSql = """
         WITH pending AS (
             SELECT event_id
@@ -41,10 +44,12 @@ public sealed class KafkaOutboxPublisher : BackgroundService
     private readonly int _leaseSeconds;
     private readonly int _maxRetrySeconds;
 
+    // Load required endpoints and validated tuning values for polling and retry behavior.
     public KafkaOutboxPublisher(
         IConfiguration configuration,
         ILogger<KafkaOutboxPublisher> logger)
     {
+        // Fail startup for essential connection settings instead of silently running unusably.
         _connectionString = configuration.GetConnectionString("LedgerDb")
             ?? throw new InvalidOperationException("ConnectionStrings:LedgerDb must be configured.");
         _producerConfig = new ProducerConfig
@@ -53,6 +58,7 @@ public sealed class KafkaOutboxPublisher : BackgroundService
                 ?? throw new InvalidOperationException("Kafka:BootstrapServers must be configured.")
         };
         _logger = logger;
+        // Use conservative defaults while rejecting invalid configured values.
         _pollInterval = TimeSpan.FromMilliseconds(GetPositiveInt(configuration, "Outbox:PollIntervalMilliseconds", 500));
         _batchSize = GetPositiveInt(configuration, "Outbox:BatchSize", 25);
         _leaseSeconds = GetPositiveInt(configuration, "Outbox:LeaseSeconds", 60);
@@ -63,6 +69,7 @@ public sealed class KafkaOutboxPublisher : BackgroundService
     {
         using var producer = new ProducerBuilder<string, string>(_producerConfig).Build();
 
+        // Poll continuously; persisted rows survive worker restarts and temporary broker outages.
         while (!stoppingToken.IsCancellationRequested)
         {
             try
@@ -78,6 +85,7 @@ public sealed class KafkaOutboxPublisher : BackgroundService
                 {
                     try
                     {
+                        // Kafka acknowledgement is awaited before marking the database row published.
                         await producer.ProduceAsync(
                             message.Topic,
                             new Message<string, string>
@@ -89,6 +97,7 @@ public sealed class KafkaOutboxPublisher : BackgroundService
                     }
                     catch (KafkaException exception) when (!stoppingToken.IsCancellationRequested)
                     {
+                        // Release the lease and defer this row using bounded exponential backoff.
                         var retryDelay = GetRetryDelay(message.AttemptCount);
                         await ScheduleRetryAsync(message.EventId, retryDelay, exception.Message, stoppingToken);
                         _logger.LogError(
@@ -99,6 +108,8 @@ public sealed class KafkaOutboxPublisher : BackgroundService
                         continue;
                     }
 
+                    // A crash between Kafka publish and this update can cause a repeat publish,
+                    // so downstream consumers should remain idempotent.
                     await MarkPublishedAsync(message.EventId, stoppingToken);
                     _logger.LogInformation("Published outbox event {EventId} to {Topic}.", message.EventId, message.Topic);
                 }
@@ -111,12 +122,14 @@ public sealed class KafkaOutboxPublisher : BackgroundService
         }
     }
 
+    // Atomically lease a batch so each relay instance receives only rows it can work on.
     private async Task<IReadOnlyList<OutboxMessage>> ClaimBatchAsync(CancellationToken cancellationToken)
     {
         await using var connection = new NpgsqlConnection(_connectionString);
         await connection.OpenAsync(cancellationToken);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
 
+        // Claim and lease rows in one transaction; SKIP LOCKED allows multiple relay instances.
         var messages = (await connection.QueryAsync<OutboxMessage>(
             new CommandDefinition(
                 ClaimSql,
@@ -128,6 +141,7 @@ public sealed class KafkaOutboxPublisher : BackgroundService
         return messages;
     }
 
+    // Persist successful publication and clear retry state for this outbox row.
     private async Task MarkPublishedAsync(Guid eventId, CancellationToken cancellationToken)
     {
         await using var connection = new NpgsqlConnection(_connectionString);
@@ -143,6 +157,7 @@ public sealed class KafkaOutboxPublisher : BackgroundService
                 cancellationToken: cancellationToken));
     }
 
+    // Make a failed row eligible again later and preserve the latest error for diagnosis.
     private async Task ScheduleRetryAsync(
         Guid eventId,
         TimeSpan retryDelay,
@@ -169,13 +184,16 @@ public sealed class KafkaOutboxPublisher : BackgroundService
                 cancellationToken: cancellationToken));
     }
 
+    // Calculate a capped exponential delay with jitter for a single failed attempt.
     private TimeSpan GetRetryDelay(int attemptCount)
     {
+        // Cap the exponent and delay to avoid overflow and excessively long retries.
         var exponent = Math.Min(Math.Max(attemptCount - 1, 0), 20);
         var seconds = Math.Min(_maxRetrySeconds, Math.Pow(2, exponent) + Random.Shared.NextDouble());
         return TimeSpan.FromSeconds(seconds);
     }
 
+    // Read a positive integer setting, using its default only when it is absent.
     private static int GetPositiveInt(IConfiguration configuration, string key, int defaultValue)
     {
         var value = configuration[key];
@@ -186,6 +204,7 @@ public sealed class KafkaOutboxPublisher : BackgroundService
 
         if (!int.TryParse(value, out var parsedValue) || parsedValue <= 0)
         {
+            // Invalid operational settings should be visible rather than silently replaced.
             throw new InvalidOperationException($"Configuration value '{key}' must be a positive integer.");
         }
 
@@ -194,6 +213,7 @@ public sealed class KafkaOutboxPublisher : BackgroundService
 
     private sealed class OutboxMessage
     {
+        // Properties map the SQL RETURNING aliases to the data needed by the relay.
         public Guid EventId { get; set; }
 
         public string Topic { get; set; } = string.Empty;

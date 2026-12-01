@@ -6,6 +6,7 @@ using Npgsql;
 
 namespace FinBridge.SyncWorker;
 
+// Consumes invoice events, synchronizes valid records, and routes failures for reconciliation.
 public sealed class InvoiceConsumerWorker(
     IConfiguration configuration,
     DynamicsSyncService dynamicsService,
@@ -17,8 +18,10 @@ public sealed class InvoiceConsumerWorker(
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        // Let the host finish starting before entering the long-running consume loop.
         await Task.Yield();
 
+        // Manual commits ensure an event is acknowledged only after its processing route finishes.
         var consumerConfig = new ConsumerConfig
         {
             BootstrapServers = _bootstrapServers,
@@ -35,6 +38,7 @@ public sealed class InvoiceConsumerWorker(
         consumer.Subscribe(KafkaTopics.InvoicesCreated);
         logger.LogInformation("FinBridge SyncWorker listening on topic '{Topic}'...", KafkaTopics.InvoicesCreated);
 
+        // Process one available message at a time until application shutdown.
         while (!stoppingToken.IsCancellationRequested)
         {
             try
@@ -42,6 +46,7 @@ public sealed class InvoiceConsumerWorker(
                 var result = consumer.Consume(TimeSpan.FromMilliseconds(500));
                 if (result is null) continue;
 
+                // Deserialize the shared contract, process it, then commit this Kafka offset.
                 var evt = JsonSerializer.Deserialize<InvoiceCreatedEvent>(result.Message.Value);
                 if (evt is not null)
                 {
@@ -69,6 +74,7 @@ public sealed class InvoiceConsumerWorker(
     {
         await using var conn = new NpgsqlConnection(_connectionString);
 
+        // Successful event IDs form the consumer's idempotency check.
         var alreadyProcessed = await conn.ExecuteScalarAsync<bool>(
             "SELECT EXISTS(SELECT 1 FROM processed_events WHERE event_id = @EventId)",
             new { evt.EventId });
@@ -81,6 +87,7 @@ public sealed class InvoiceConsumerWorker(
 
         try
         {
+            // Validate and synchronize before recording a successful ledger entry.
             await dynamicsService.SyncToMicrosoftDynamicsAsync(evt, ct);
 
             const string insertSql = """
@@ -94,11 +101,13 @@ public sealed class InvoiceConsumerWorker(
         }
         catch (Exception ex)
         {
+            // The demo service prefixes known failures; unexpected errors get a generic category.
             var category = ex.Message.Contains(':') ? ex.Message.Split(':')[0] : "TransientError";
             logger.LogError("[DLQ ROUTE] Invoice {InvoiceNumber} failed ({Category}): {Message}",
                 evt.InvoiceNumber, category, ex.Message);
 
             var envelope = new DeadLetterEnvelope(evt, category, ex.Message, DateTimeOffset.UtcNow);
+            // Preserve the full event and failure details for later inspection or replay.
             await dlqProducer.ProduceAsync(
                 KafkaTopics.InvoicesDeadLetter,
                 new Message<string, string>
@@ -107,6 +116,7 @@ public sealed class InvoiceConsumerWorker(
                     Value = JsonSerializer.Serialize(envelope)
                 }, ct);
 
+            // Keep a queryable ledger record as well as the Kafka dead-letter message.
             const string discrepancySql = """
                 INSERT INTO sync_discrepancies (event_id, invoice_number, customer_code, amount, currency, error_category, error_message)
                 VALUES (@EventId, @InvoiceNumber, @CustomerCode, @Amount, @Currency, @Category, @Message)

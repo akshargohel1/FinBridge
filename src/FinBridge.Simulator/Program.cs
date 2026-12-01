@@ -1,12 +1,15 @@
 using FinBridge.Contracts;
 using FinBridge.Outbox;
 
+// The simulator requires an explicit database connection; it does not publish directly to Kafka.
 var connectionString = Environment.GetEnvironmentVariable("ConnectionStrings__LedgerDb")
     ?? throw new InvalidOperationException("Set ConnectionStrings__LedgerDb before running the simulator.");
 var outboxWriter = new InvoiceOutboxWriter(connectionString);
 
+// Reuse one ID below to demonstrate database-backed duplicate suppression.
 var duplicateEventId = Guid.NewGuid();
 
+// Include valid and invalid samples so the consumer's success and failure routes are visible.
 var sampleEvents = new List<InvoiceCreatedEvent>
 {
     new(duplicateEventId, "INV-2026-001", "CUST-DE-1001", 4250.00m, "EUR", DateTimeOffset.UtcNow),
@@ -18,6 +21,7 @@ var sampleEvents = new List<InvoiceCreatedEvent>
 
 Console.WriteLine("Saving 5 sample invoices and enqueueing events transactionally...\n");
 
+// Each call commits a source invoice and its outbox message together.
 foreach (var evt in sampleEvents)
 {
     var enqueued = await outboxWriter.EnqueueAsync(evt, CancellationToken.None);

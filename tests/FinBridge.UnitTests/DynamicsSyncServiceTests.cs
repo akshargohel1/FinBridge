@@ -8,6 +8,7 @@ public sealed class DynamicsSyncServiceTests
 {
     private readonly DynamicsSyncService _service = new();
 
+    // A supported customer and positive amount should pass validation.
     [Fact]
     public async Task SyncToMicrosoftDynamicsAsync_AcceptsPositiveInvoiceForKnownCustomer()
     {
@@ -16,6 +17,7 @@ public sealed class DynamicsSyncServiceTests
         await _service.SyncToMicrosoftDynamicsAsync(invoice, CancellationToken.None);
     }
 
+    // Both zero and negative invoice amounts must be classified as validation failures.
     [Theory]
     [InlineData(0)]
     [InlineData(-1)]
@@ -29,6 +31,7 @@ public sealed class DynamicsSyncServiceTests
         Assert.StartsWith("ValidationFailure:", exception.Message);
     }
 
+    // A customer absent from the demo master-data set must be classified as a mapping failure.
     [Fact]
     public async Task SyncToMicrosoftDynamicsAsync_RejectsUnknownCustomer()
     {
@@ -40,6 +43,7 @@ public sealed class DynamicsSyncServiceTests
         Assert.StartsWith("MappingFailure:", exception.Message);
     }
 
+    // Keep individual tests concise by constructing a complete shared invoice contract here.
     private static InvoiceCreatedEvent CreateInvoice(decimal amount, string customerCode)
     {
         return new InvoiceCreatedEvent(

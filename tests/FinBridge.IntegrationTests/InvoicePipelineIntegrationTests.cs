@@ -18,6 +18,7 @@ namespace FinBridge.IntegrationTests;
 
 public sealed class InvoicePipelineIntegrationTests : IAsyncLifetime
 {
+    // Use real disposable Kafka and PostgreSQL services to exercise the cross-component workflow.
     private readonly KafkaContainer _kafka = new KafkaBuilder("apache/kafka:3.9.0").Build();
     private readonly PostgreSqlContainer _postgres = new PostgreSqlBuilder("postgres:17-alpine")
         .WithDatabase("finbridge_test")
@@ -28,6 +29,7 @@ public sealed class InvoicePipelineIntegrationTests : IAsyncLifetime
     private IHost? _workerHost;
     private IConfiguration _configuration = null!;
 
+    // Start infrastructure, initialize the schema, and run both background worker services.
     public async Task InitializeAsync()
     {
         await _postgres.StartAsync();
@@ -55,6 +57,7 @@ public sealed class InvoicePipelineIntegrationTests : IAsyncLifetime
         await _workerHost.StartAsync();
     }
 
+    // Stop the worker before disposing its broker and database dependencies.
     public async Task DisposeAsync()
     {
         if (_workerHost is not null)
@@ -67,6 +70,7 @@ public sealed class InvoicePipelineIntegrationTests : IAsyncLifetime
         await _postgres.DisposeAsync();
     }
 
+    // Verify duplicate handling, successful sync, DLQ routing, MCP reads, authorization, and auditing.
     [Fact]
     [Trait("Category", "Integration")]
     public async Task WorkerAndMcpTools_HandleInvoiceOutcomesAndAuditQueries()
@@ -118,6 +122,7 @@ public sealed class InvoicePipelineIntegrationTests : IAsyncLifetime
         Assert.Equal(2, await GetAuditLogCountAsync());
     }
 
+    // Verify atomic enqueueing, duplicate suppression, relay publication, and transaction rollback.
     [Fact]
     [Trait("Category", "Integration")]
     public async Task OutboxWriter_StoresInvoiceAndPublishesEvent_AndRollsBackOnOutboxFailure()
@@ -172,6 +177,7 @@ public sealed class InvoicePipelineIntegrationTests : IAsyncLifetime
         Assert.Equal(0, reader.GetInt64(1));
     }
 
+    // Publish test events directly to Kafka to isolate consumer and MCP behavior from the outbox test.
     private async Task PublishAsync(IEnumerable<InvoiceCreatedEvent> events)
     {
         var producerConfig = new ProducerConfig { BootstrapServers = _kafka.GetBootstrapAddress() };
@@ -191,6 +197,7 @@ public sealed class InvoicePipelineIntegrationTests : IAsyncLifetime
         producer.Flush(TimeSpan.FromSeconds(10));
     }
 
+    // Poll the ledger until processing reaches the expected outcome or the test times out.
     private async Task WaitForPipelineAsync(int expectedProcessed, int expectedDiscrepancies)
     {
         var timeout = Stopwatch.StartNew();
@@ -222,6 +229,7 @@ public sealed class InvoicePipelineIntegrationTests : IAsyncLifetime
             + $"{expectedDiscrepancies} discrepancy record(s) within 30 seconds.");
     }
 
+    // Wait until the outbox row is marked published and the consumer records the same event.
     private async Task WaitForOutboxAndProcessingAsync(Guid eventId)
     {
         var timeout = Stopwatch.StartNew();
@@ -254,6 +262,7 @@ public sealed class InvoicePipelineIntegrationTests : IAsyncLifetime
         throw new TimeoutException($"Outbox event {eventId} was not published and processed within 30 seconds.");
     }
 
+    // Read Kafka from the beginning and return the event matching the requested ID.
     private async Task<InvoiceCreatedEvent> ReadPublishedInvoiceEventAsync(Guid eventId)
     {
         var consumerConfig = new ConsumerConfig
@@ -286,6 +295,7 @@ public sealed class InvoicePipelineIntegrationTests : IAsyncLifetime
         throw new TimeoutException($"Outbox event {eventId} was not found on Kafka.");
     }
 
+    // Collect the expected dead-letter envelopes so their categories can be asserted.
     private async Task<IReadOnlyList<DeadLetterEnvelope>> ReadDeadLettersAsync(int expectedCount)
     {
         var consumerConfig = new ConsumerConfig
@@ -318,6 +328,7 @@ public sealed class InvoicePipelineIntegrationTests : IAsyncLifetime
         return messages;
     }
 
+    // Check that authorized MCP calls were persisted in the audit table.
     private async Task<int> GetAuditLogCountAsync()
     {
         await using var connection = new NpgsqlConnection(_postgres.GetConnectionString());
@@ -328,6 +339,7 @@ public sealed class InvoicePipelineIntegrationTests : IAsyncLifetime
         return Convert.ToInt32(await command.ExecuteScalarAsync());
     }
 
+    // Build deterministic test data while giving each independent event a unique ID.
     private static InvoiceCreatedEvent CreateInvoice(
         Guid eventId,
         string invoiceNumber,

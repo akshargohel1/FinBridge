@@ -1,5 +1,6 @@
 namespace FinBridge.Contracts;
 
+// Shared message contract sent from the ERP simulator through Kafka to the sync worker.
 public sealed record InvoiceCreatedEvent(
     Guid EventId,
     string InvoiceNumber,
@@ -9,6 +10,7 @@ public sealed record InvoiceCreatedEvent(
     DateTimeOffset OccurredAt
 );
 
+// Adds failure details around the original event for publication to the dead-letter topic.
 public sealed record DeadLetterEnvelope(
     InvoiceCreatedEvent OriginalEvent,
     string ErrorCategory,
@@ -16,6 +18,7 @@ public sealed record DeadLetterEnvelope(
     DateTimeOffset FailedAt
 );
 
+// API shape returned by MCP tools when a financial sync needs investigation.
 public sealed record SyncDiscrepancyDto(
     int Id,
     Guid EventId,
@@ -29,6 +32,7 @@ public sealed record SyncDiscrepancyDto(
     DateTimeOffset CreatedAt
 );
 
+// Aggregate pipeline metrics returned to reconciliation clients.
 public sealed record LedgerSummaryDto(
     int TotalSyncedCount,
     decimal TotalSyncedAmountEur,

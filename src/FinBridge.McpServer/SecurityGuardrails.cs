@@ -4,11 +4,13 @@ using Npgsql;
 
 namespace FinBridge.McpServer;
 
+// Reads demo identity values from request headers; production deployments should use trusted auth.
 public sealed class UserContext(IHttpContextAccessor accessor)
 {
     public string UserId => accessor.HttpContext?.Request.Headers["X-Demo-User"].FirstOrDefault() ?? "local-dev-user";
     public string Role => accessor.HttpContext?.Request.Headers["X-Demo-Role"].FirstOrDefault() ?? "FinanceAuditor";
 
+    // Reject tool calls whose supplied role does not match the required role.
     public void EnsureRole(string requiredRole)
     {
         if (!string.Equals(Role, requiredRole, StringComparison.OrdinalIgnoreCase))
@@ -22,6 +24,7 @@ public sealed class AuditLogger(IConfiguration configuration)
 {
     private readonly string _connectionString = configuration.GetConnectionString("LedgerDb")!;
 
+    // Persist who invoked a tool and its parameters for later review.
     public async Task LogToolInvocationAsync(UserContext user, string toolName, object parameters, CancellationToken ct)
     {
         await using var conn = new NpgsqlConnection(_connectionString);
