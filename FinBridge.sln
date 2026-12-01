@@ -19,6 +19,8 @@ Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "src", "src", "{827E0CD3-B72
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "FinBridge.IntegrationTests", "tests\FinBridge.IntegrationTests\FinBridge.IntegrationTests.csproj", "{5C8F3320-58F6-4A57-82EB-22B7A50AA540}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "FinBridge.Outbox", "src\FinBridge.Outbox\FinBridge.Outbox.csproj", "{5EE5EC25-FBAF-427F-B600-14E3FF643681}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -101,6 +103,18 @@ Global
 		{5C8F3320-58F6-4A57-82EB-22B7A50AA540}.Release|x64.Build.0 = Release|Any CPU
 		{5C8F3320-58F6-4A57-82EB-22B7A50AA540}.Release|x86.ActiveCfg = Release|Any CPU
 		{5C8F3320-58F6-4A57-82EB-22B7A50AA540}.Release|x86.Build.0 = Release|Any CPU
+		{5EE5EC25-FBAF-427F-B600-14E3FF643681}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{5EE5EC25-FBAF-427F-B600-14E3FF643681}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{5EE5EC25-FBAF-427F-B600-14E3FF643681}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{5EE5EC25-FBAF-427F-B600-14E3FF643681}.Debug|x64.Build.0 = Debug|Any CPU
+		{5EE5EC25-FBAF-427F-B600-14E3FF643681}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{5EE5EC25-FBAF-427F-B600-14E3FF643681}.Debug|x86.Build.0 = Debug|Any CPU
+		{5EE5EC25-FBAF-427F-B600-14E3FF643681}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{5EE5EC25-FBAF-427F-B600-14E3FF643681}.Release|Any CPU.Build.0 = Release|Any CPU
+		{5EE5EC25-FBAF-427F-B600-14E3FF643681}.Release|x64.ActiveCfg = Release|Any CPU
+		{5EE5EC25-FBAF-427F-B600-14E3FF643681}.Release|x64.Build.0 = Release|Any CPU
+		{5EE5EC25-FBAF-427F-B600-14E3FF643681}.Release|x86.ActiveCfg = Release|Any CPU
+		{5EE5EC25-FBAF-427F-B600-14E3FF643681}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
@@ -108,5 +122,6 @@ Global
 	GlobalSection(NestedProjects) = preSolution
 		{A14906D9-FD58-478B-9BAB-074682A6B8DA} = {0AB3BF05-4346-4AA6-1389-037BE0695223}
 		{5C8F3320-58F6-4A57-82EB-22B7A50AA540} = {0AB3BF05-4346-4AA6-1389-037BE0695223}
+		{5EE5EC25-FBAF-427F-B600-14E3FF643681} = {827E0CD3-B72D-47B6-A68D-7590B98EB39B}
 	EndGlobalSection
 EndGlobal

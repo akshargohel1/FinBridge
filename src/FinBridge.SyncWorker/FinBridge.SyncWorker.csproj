@@ -12,5 +12,6 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\FinBridge.Contracts\FinBridge.Contracts.csproj" />
+    <ProjectReference Include="..\FinBridge.Outbox\FinBridge.Outbox.csproj" />
   </ItemGroup>
 </Project>

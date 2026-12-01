@@ -3,6 +3,7 @@ using System.Text.Json;
 using Confluent.Kafka;
 using FinBridge.Contracts;
 using FinBridge.McpServer;
+using FinBridge.Outbox;
 using FinBridge.SyncWorker;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Configuration;
@@ -47,6 +48,7 @@ public sealed class InvoicePipelineIntegrationTests : IAsyncLifetime
         builder.Configuration.AddInMemoryCollection(settings);
         builder.Services.AddSingleton<DynamicsSyncService>();
         builder.Services.AddHostedService<InvoiceConsumerWorker>();
+        builder.Services.AddHostedService<KafkaOutboxPublisher>();
 
         _configuration = builder.Configuration;
         _workerHost = builder.Build();
@@ -116,6 +118,60 @@ public sealed class InvoicePipelineIntegrationTests : IAsyncLifetime
         Assert.Equal(2, await GetAuditLogCountAsync());
     }
 
+    [Fact]
+    [Trait("Category", "Integration")]
+    public async Task OutboxWriter_StoresInvoiceAndPublishesEvent_AndRollsBackOnOutboxFailure()
+    {
+        var writer = new InvoiceOutboxWriter(_configuration.GetConnectionString("LedgerDb")!);
+        var invoiceEvent = CreateInvoice(
+            Guid.NewGuid(),
+            "INV-OUTBOX",
+            "CUST-DE-1001",
+            275m);
+
+        Assert.True(await writer.EnqueueAsync(invoiceEvent, CancellationToken.None));
+        Assert.False(await writer.EnqueueAsync(invoiceEvent, CancellationToken.None));
+
+        await WaitForOutboxAndProcessingAsync(invoiceEvent.EventId);
+        var publishedEvent = await ReadPublishedInvoiceEventAsync(invoiceEvent.EventId);
+        Assert.Equal(invoiceEvent, publishedEvent);
+
+        await using var connection = new NpgsqlConnection(_postgres.GetConnectionString());
+        await connection.OpenAsync();
+        await using (var addConstraint = new NpgsqlCommand(
+            """
+            ALTER TABLE outbox_messages
+            ADD CONSTRAINT reject_outbox_test_message
+            CHECK (message_key <> 'INV-ROLLBACK')
+            """,
+            connection))
+        {
+            await addConstraint.ExecuteNonQueryAsync();
+        }
+
+        var rejectedEvent = CreateInvoice(
+            Guid.NewGuid(),
+            "INV-ROLLBACK",
+            "CUST-DE-1001",
+            125m);
+
+        await Assert.ThrowsAsync<PostgresException>(
+            () => writer.EnqueueAsync(rejectedEvent, CancellationToken.None));
+
+        await using var verifyRollback = new NpgsqlCommand(
+            """
+            SELECT
+                (SELECT COUNT(*) FROM source_invoices WHERE event_id = @EventId),
+                (SELECT COUNT(*) FROM outbox_messages WHERE event_id = @EventId)
+            """,
+            connection);
+        verifyRollback.Parameters.AddWithValue("EventId", rejectedEvent.EventId);
+        await using var reader = await verifyRollback.ExecuteReaderAsync();
+        Assert.True(await reader.ReadAsync());
+        Assert.Equal(0, reader.GetInt64(0));
+        Assert.Equal(0, reader.GetInt64(1));
+    }
+
     private async Task PublishAsync(IEnumerable<InvoiceCreatedEvent> events)
     {
         var producerConfig = new ProducerConfig { BootstrapServers = _kafka.GetBootstrapAddress() };
@@ -164,6 +220,70 @@ public sealed class InvoicePipelineIntegrationTests : IAsyncLifetime
         throw new TimeoutException(
             $"The worker did not record {expectedProcessed} processed invoice(s) and "
             + $"{expectedDiscrepancies} discrepancy record(s) within 30 seconds.");
+    }
+
+    private async Task WaitForOutboxAndProcessingAsync(Guid eventId)
+    {
+        var timeout = Stopwatch.StartNew();
+        while (timeout.Elapsed < TimeSpan.FromSeconds(30))
+        {
+            await using var connection = new NpgsqlConnection(_postgres.GetConnectionString());
+            await connection.OpenAsync();
+
+            await using var publishedCommand = connection.CreateCommand();
+            publishedCommand.CommandText = """
+                SELECT EXISTS(
+                    SELECT 1 FROM outbox_messages
+                    WHERE event_id = @EventId AND published_at IS NOT NULL)
+                """;
+            publishedCommand.Parameters.AddWithValue("EventId", eventId);
+            var isPublished = Convert.ToBoolean(await publishedCommand.ExecuteScalarAsync());
+
+            await using var processedCommand = connection.CreateCommand();
+            processedCommand.CommandText = "SELECT EXISTS(SELECT 1 FROM processed_events WHERE event_id = @EventId)";
+            processedCommand.Parameters.AddWithValue("EventId", eventId);
+            var isProcessed = Convert.ToBoolean(await processedCommand.ExecuteScalarAsync());
+            if (isPublished && isProcessed)
+            {
+                return;
+            }
+
+            await Task.Delay(100);
+        }
+
+        throw new TimeoutException($"Outbox event {eventId} was not published and processed within 30 seconds.");
+    }
+
+    private async Task<InvoiceCreatedEvent> ReadPublishedInvoiceEventAsync(Guid eventId)
+    {
+        var consumerConfig = new ConsumerConfig
+        {
+            BootstrapServers = _kafka.GetBootstrapAddress(),
+            GroupId = $"finbridge-outbox-test-{Guid.NewGuid():N}",
+            AutoOffsetReset = AutoOffsetReset.Earliest,
+            EnableAutoCommit = false
+        };
+
+        using var consumer = new ConsumerBuilder<string, string>(consumerConfig).Build();
+        consumer.Subscribe(KafkaTopics.InvoicesCreated);
+
+        var timeout = Stopwatch.StartNew();
+        while (timeout.Elapsed < TimeSpan.FromSeconds(30))
+        {
+            var result = consumer.Consume(TimeSpan.FromMilliseconds(250));
+            if (result is not null)
+            {
+                var invoiceEvent = JsonSerializer.Deserialize<InvoiceCreatedEvent>(result.Message.Value);
+                if (invoiceEvent?.EventId == eventId)
+                {
+                    return invoiceEvent;
+                }
+            }
+
+            await Task.Delay(25);
+        }
+
+        throw new TimeoutException($"Outbox event {eventId} was not found on Kafka.");
     }
 
     private async Task<IReadOnlyList<DeadLetterEnvelope>> ReadDeadLettersAsync(int expectedCount)
