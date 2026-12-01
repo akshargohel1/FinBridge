@@ -1,3 +1,30 @@
+CREATE TABLE IF NOT EXISTS source_invoices (
+    event_id UUID PRIMARY KEY,
+    invoice_number VARCHAR(64) NOT NULL,
+    customer_code VARCHAR(64) NOT NULL,
+    amount NUMERIC(18, 2) NOT NULL,
+    currency VARCHAR(10) NOT NULL,
+    occurred_at TIMESTAMPTZ NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS outbox_messages (
+    event_id UUID PRIMARY KEY REFERENCES source_invoices(event_id),
+    topic VARCHAR(128) NOT NULL,
+    message_key VARCHAR(128) NOT NULL,
+    payload JSONB NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    available_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    attempt_count INTEGER NOT NULL DEFAULT 0 CHECK (attempt_count >= 0),
+    locked_until TIMESTAMPTZ,
+    published_at TIMESTAMPTZ,
+    last_error TEXT
+);
+
+CREATE INDEX IF NOT EXISTS ix_outbox_messages_pending
+    ON outbox_messages (available_at, created_at)
+    WHERE published_at IS NULL;
+
 CREATE TABLE IF NOT EXISTS processed_events (
     event_id UUID PRIMARY KEY,
     invoice_number VARCHAR(64) NOT NULL,

@@ -6,9 +6,9 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="Confluent.Kafka" Version="2.8.0" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\FinBridge.Contracts\FinBridge.Contracts.csproj" />
+    <ProjectReference Include="..\FinBridge.Outbox\FinBridge.Outbox.csproj" />
   </ItemGroup>
 </Project>

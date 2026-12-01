@@ -1,9 +1,9 @@
-using System.Text.Json;
-using Confluent.Kafka;
 using FinBridge.Contracts;
+using FinBridge.Outbox;
 
-var config = new ProducerConfig { BootstrapServers = "localhost:9092" };
-using var producer = new ProducerBuilder<string, string>(config).Build();
+var connectionString = Environment.GetEnvironmentVariable("ConnectionStrings__LedgerDb")
+    ?? throw new InvalidOperationException("Set ConnectionStrings__LedgerDb before running the simulator.");
+var outboxWriter = new InvoiceOutboxWriter(connectionString);
 
 var duplicateEventId = Guid.NewGuid();
 
@@ -16,17 +16,13 @@ var sampleEvents = new List<InvoiceCreatedEvent>
     new(Guid.NewGuid(),   "INV-2026-004", "CUST-UNKNOWN-99", 7400.00m, "EUR", DateTimeOffset.UtcNow)
 };
 
-Console.WriteLine("Publishing 5 Legacy ERP Invoice Events to Kafka...\n");
+Console.WriteLine("Saving 5 sample invoices and enqueueing events transactionally...\n");
 
 foreach (var evt in sampleEvents)
 {
-    var payload = JsonSerializer.Serialize(evt);
-    await producer.ProduceAsync(
-        KafkaTopics.InvoicesCreated,
-        new Message<string, string> { Key = evt.InvoiceNumber, Value = payload });
-
-    Console.WriteLine($" -> Sent {evt.InvoiceNumber} | Customer: {evt.CustomerCode} | Amount: {evt.Amount} {evt.Currency} | EventId: {evt.EventId}");
+    var enqueued = await outboxWriter.EnqueueAsync(evt, CancellationToken.None);
+    var outcome = enqueued ? "Queued" : "Skipped duplicate";
+    Console.WriteLine($" -> {outcome}: {evt.InvoiceNumber} | Customer: {evt.CustomerCode} | Amount: {evt.Amount} {evt.Currency} | EventId: {evt.EventId}");
 }
 
-producer.Flush(TimeSpan.FromSeconds(5));
-Console.WriteLine("\nDone! Check your SyncWorker terminal, Kafka UI (http://localhost:8080), or Claude MCP tools.");
+Console.WriteLine("\nDone! The SyncWorker outbox relay will publish queued events to Kafka.");
